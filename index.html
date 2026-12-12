@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motion &amp; Limits: physics and maths simulators</title>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=STIX+Two+Text:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:#f5f7fc;--panel:#fff;--ink:#14213d;--grid:#dbe3f3;--a:#2747d9;--b:#d9480f}
+@media(prefers-color-scheme:dark){:root{--bg:#101a30;--panel:#172441;--ink:#e8edfa;--grid:#2a3a61;--a:#8aa2ff;--b:#ff9a66}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Atkinson Hyperlegible",system-ui,sans-serif}
+header,main{max-width:1050px;margin:auto;padding:16px}
+header{display:flex;flex-wrap:wrap;gap:18px}
+a{color:var(--a)}
+nav a[aria-current]{color:var(--ink);font-weight:700}
+h1,h2,.math{font-family:"STIX Two Text",Georgia,serif;line-height:1.2}
+h1{font-size:clamp(2rem,6vw,3.4rem);margin:24px 0 8px}
+.tiles{display:flex;flex-wrap:wrap;gap:16px}
+.tile{width:210px;padding:22px 14px;text-align:center;background:var(--panel);border:2px solid var(--grid);border-radius:14px;color:var(--ink);text-decoration:none;font-weight:700}
+.tile:hover,.tile:focus-visible{border-color:var(--a)}
+.tile svg{display:block;width:80px;height:80px;margin:0 auto 12px;fill:none;stroke:var(--a);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+section{margin-top:32px}
+canvas{display:block;width:100%;aspect-ratio:16/10;background:var(--panel);border:1px solid var(--grid);border-radius:6px}
+.lab{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:24px}
+label{display:block;margin-bottom:14px}
+input[type=range]{width:100%;accent-color:var(--a)}
+select,button{font:inherit;padding:7px 12px}
+output{font-weight:700;float:right}
+.math{font-size:1.25rem}
+dl{display:grid;grid-template-columns:auto auto;gap:4px 16px;font-variant-numeric:tabular-nums}
+dd{margin:0;font-weight:700}
+@media(max-width:720px){.lab{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header><nav id="nav"></nav></header>
+<main id="main"></main>
+<script>
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const fmt = n => Math.abs(n) < 1e-9 ? '0' : (+n.toFixed(5)).toString();
+
+// Draws axes and grid, then returns helpers in graph coordinates
+function plot(cv, x0, x1, y0, y1) {
+  const d = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * d; cv.height = H * d;
+  const c = cv.getContext('2d'); c.scale(d, d);
+  const X = x => (x - x0) / (x1 - x0) * W, Y = y => H - (y - y0) / (y1 - y0) * H;
+  const line = (pts, col, w = 2) => {
+    c.strokeStyle = col; c.lineWidth = w; c.beginPath();
+    pts.forEach(([x, y], i) => i ? c.lineTo(X(x), Y(y)) : c.moveTo(X(x), Y(y))); c.stroke();
+  };
+  const dot = (x, y, col) => { c.fillStyle = col; c.beginPath(); c.arc(X(x), Y(y), 5, 0, 7); c.fill(); };
+  const step = span => { const r = span / 7, p = 10 ** Math.floor(Math.log10(r)); return p * (r / p > 5 ? 10 : r / p > 2 ? 5 : r / p > 1 ? 2 : 1); };
+  c.font = '12px sans-serif';
+  for (let s = step(x1 - x0), x = Math.ceil(x0 / s) * s; x <= x1; x += s) {
+    line([[x, y0], [x, y1]], css('--grid'), 1);
+    c.fillStyle = css('--ink'); c.fillText(fmt(x), X(x) + 3, Math.min(H - 4, Math.max(12, Y(0) + 14)));
+  }
+  for (let s = step(y1 - y0), y = Math.ceil(y0 / s) * s; y <= y1; y += s) {
+    line([[x0, y], [x1, y]], css('--grid'), 1);
+    if (Math.abs(y) > s / 2) { c.fillStyle = css('--ink'); c.fillText(fmt(y), Math.min(W - 34, Math.max(4, X(0) + 4)), Y(y) - 3); }
+  }
+  line([[x0, 0], [x1, 0]], css('--ink'), 1); line([[0, y0], [0, y1]], css('--ink'), 1);
+  const curve = (f, col) => line(Array.from({length: 301}, (_, i) => { const x = x0 + (x1 - x0) * i / 300; return [x, f(x)]; }), col);
+  return {c, X, Y, line, dot, curve};
+}
+
+// name: [f, f′, antiderivative, y-window]
+const F = {
+  'x²': [x => x*x, x => 2*x, x => x**3/3, [-3, 10]],
+  'x³ − 3x': [x => x**3 - 3*x, x => 3*x*x - 3, x => x**4/4 - 1.5*x*x, [-12, 22]],
+  'sin x': [Math.sin, Math.cos, x => -Math.cos(x), [-2, 2]],
+  'eˣ': [Math.exp, Math.exp, Math.exp, [-3, 21]]
+};
+const range = (id, label, min, max, step, val, show) => ({id, label, min, max, step, val, show});
+const pick = (id, label, opts) => ({id, label, opts, val: opts[0]});
+
+// To add a simulation, add one object to this list
+const SIMS = [{
+  id: 'projectile', group: 'Physics',
+  icon: '<path d="M3 42H45M6 42Q22 -10 38 34"/><circle cx="39" cy="37" r="4"/>', title: 'Projectile motion',
+  blurb: 'Change the launch angle, speed, height and gravity, then watch the flight.',
+  math: 'x = v cos θ · t<br>y = h + v sin θ · t − ½gt²', button: 'Launch',
+  note: 'Air resistance is ignored.',
+  controls: [range('angle', 'Angle (°)', 0, 90, 1, 45), range('v', 'Initial speed (m/s)', 1, 50, 1, 25),
+    range('h', 'Launch height (m)', 0, 50, 1, 0), range('g', 'Gravity (m/s²)', 1.6, 25, 0.01, 9.81)],
+  draw(cv, s, p = 1) {
+    const r = s.angle * Math.PI / 180, vx = s.v * Math.cos(r), vy = s.v * Math.sin(r);
+    const T = (vy + Math.sqrt(vy*vy + 2*s.g*s.h)) / s.g, R = vx * T, top = s.h + vy*vy / (2*s.g);
+    const w = Math.ceil(Math.max(R * 1.1, top * 1.85, 10) / 10) * 10;
+    const asp = cv.clientHeight / cv.clientWidth;
+    const g = plot(cv, -w * .04, w, -w * .04 * asp, w * .96 * asp);
+    const at = t => [vx * t, s.h + vy * t - s.g * t * t / 2];
+    g.line(Array.from({length: 101}, (_, i) => at(T * p * i / 100)), css('--a'), 3);
+    g.dot(...at(T * p), css('--b'));
+    return {'Time of flight': fmt(+T.toFixed(2)) + ' s', 'Range': fmt(+R.toFixed(2)) + ' m', 'Maximum height': fmt(+top.toFixed(2)) + ' m'};
+  },
+  duration: s => 2500
+}, {
+  id: 'derivative', group: 'Maths',
+  icon: '<path d="M6 40Q28 40 40 8"/><path d="M18 44L43 3" style="stroke:var(--b)"/>', title: 'First principles derivative',
+  blurb: 'Shrink h and watch the secant line turn into the tangent.',
+  math: 'f′(a) = lim<sub>h→0</sub> (f(a+h) − f(a)) / h', button: 'Send h to 0',
+  note: 'Orange is the secant. The dashed line is the true tangent. h never equals 0, because the quotient would be 0/0.',
+  controls: [pick('f', 'Function', Object.keys(F)), range('a', 'Point a', -2, 2, 0.1, 1),
+    range('k', 'Size of h', -4, 0, 0.01, 0, k => fmt(+(10**k).toPrecision(2))), pick('side', 'Approach from', ['the right', 'the left'])],
+  draw(cv, s) {
+    const [f, df, , yw] = F[s.f], a = s.a, h = (s.side === 'the left' ? -1 : 1) * 10**s.k;
+    const m = (f(a+h) - f(a)) / h, g = plot(cv, -3.2, 3.2, ...yw);
+    g.curve(f, css('--a'));
+    g.c.setLineDash([6, 5]); g.curve(x => f(a) + df(a) * (x - a), css('--ink')); g.c.setLineDash([]);
+    g.curve(x => f(a) + m * (x - a), css('--b'));
+    g.dot(a, f(a), css('--ink')); g.dot(a+h, f(a+h), css('--b'));
+    return {'h': fmt(+h.toPrecision(2)), 'Secant gradient': fmt(m), 'True f′(a)': fmt(df(a)), 'Error': fmt(Math.abs(m - df(a)))};
+  },
+  play: (s, p) => s.k = -4 * p, duration: s => 4000
+}, {
+  id: 'riemann', group: 'Maths',
+  icon: '<path d="M8 42V32H16V42V24H24V42V16H32V42V11H40V42H8"/><path d="M5 33Q18 11 43 7" style="stroke:var(--b)"/>', title: 'Riemann sums',
+  blurb: 'Add more partitions and see the rectangles close in on the integral.',
+  math: '∫<sub>a</sub><sup>b</sup> f(x) dx ≈ Σ f(xᵢ) Δx', button: 'Increase partitions',
+  note: 'Blue area counts as positive and orange as negative (when a < b).',
+  controls: [pick('f', 'Function', Object.keys(F)), pick('m', 'Method', ['Left', 'Right', 'Midpoint', 'Trapezium']),
+    range('n', 'Partitions n', 1, 200, 1, 8), range('a', 'Lower limit a', -3, 3, 0.1, 0), range('b', 'Upper limit b', -3, 3, 0.1, 2)],
+  draw(cv, s) {
+    const [f, , I, yw] = F[s.f], dx = (s.b - s.a) / s.n, g = plot(cv, -3.2, 3.2, ...yw);
+    let sum = 0;
+    for (let i = 0; i < s.n; i++) {
+      const l = s.a + i * dx, r = l + dx;
+      let yl = f(s.m === 'Right' ? r : s.m === 'Midpoint' ? l + dx/2 : l), yr = yl;
+      if (s.m === 'Trapezium') yr = f(r);
+      const area = (yl + yr) / 2 * dx; sum += area;
+      const col = css((yl + yr) >= 0 ? '--a' : '--b'), pts = [[l, 0], [l, yl], [r, yr], [r, 0]];
+      g.c.beginPath(); pts.forEach(([x, y]) => g.c.lineTo(g.X(x), g.Y(y)));
+      g.c.fillStyle = col; g.c.globalAlpha = .25; g.c.fill(); g.c.globalAlpha = 1;
+      g.line(pts, col, 1);
+    }
+    g.curve(f, css('--ink'));
+    const exact = I(s.b) - I(s.a);
+    return {'Δx': fmt(dx), 'Riemann sum': fmt(sum), 'Exact integral': fmt(exact), 'Error': fmt(Math.abs(sum - exact))};
+  },
+  play: (s, p) => s.n = Math.round(1 + 199 * p * p), duration: s => 6000
+}];
+
+const main = document.getElementById('main');
+let frame, redraw;
+const defaults = sim => Object.fromEntries(sim.controls.map(c => [c.id, c.val]));
+
+function route() {
+  cancelAnimationFrame(frame);
+  const sim = SIMS.find(s => '#' + s.id === location.hash);
+  document.getElementById('nav').innerHTML = [['', 'Home'], ...SIMS.map(s => [s.id, s.title])]
+    .map(([id, t]) => `<a href="#${id}" ${(sim?.id || '') === id ? 'aria-current="page"' : ''}>${t}</a>`).join(' &nbsp; ');
+  if (!sim) {
+    main.innerHTML = '<h1>Motion &amp; Limits</h1><p>Pick a simulation.</p>' +
+      ['Physics', 'Maths'].map(group => `<section><h2>${group}</h2><div class="tiles">${SIMS.filter(x => x.group === group)
+        .map(x => `<a class="tile" href="#${x.id}"><svg viewBox="0 0 48 48" aria-hidden="true">${x.icon}</svg>${x.title}</a>`).join('')}</div></section>`).join('');
+    redraw = () => {};
+    return;
+  }
+  const s = defaults(sim);
+  main.innerHTML = `<h1>${sim.title}</h1><p class="math">${sim.math}</p><div class="lab">
+    <div><canvas role="img" aria-label="${sim.title} graph"></canvas><p>${sim.note}</p></div>
+    <div>${sim.controls.map(c => `<label>${c.label}${c.opts
+      ? `<br><select id="${c.id}">${c.opts.map(o => `<option>${o}</option>`).join('')}</select>`
+      : `<output id="o-${c.id}"></output><input type="range" id="${c.id}" min="${c.min}" max="${c.max}" step="${c.step}" value="${c.val}">`}</label>`).join('')}
+    <button id="go">${sim.button}</button><dl id="stats"></dl></div></div>`;
+  const cv = main.querySelector('canvas');
+  redraw = (p = 1) => {
+    sim.controls.filter(c => !c.opts).forEach(c => {
+      document.getElementById(c.id).value = s[c.id];
+      document.getElementById('o-' + c.id).textContent = c.show ? c.show(s[c.id]) : s[c.id];
+    });
+    document.getElementById('stats').innerHTML = Object.entries(sim.draw(cv, s, p)).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  };
+  sim.controls.forEach(c => document.getElementById(c.id).oninput = e => {
+    cancelAnimationFrame(frame);
+    s[c.id] = c.opts ? e.target.value : +e.target.value;
+    redraw();
+  });
+  document.getElementById('go').onclick = () => {
+    cancelAnimationFrame(frame);
+    let start;
+    const tick = now => {
+      start ??= now;
+      const p = Math.min(1, (now - start) / sim.duration(s));
+      sim.play?.(s, p); redraw(p);
+      if (p < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+  };
+  redraw();
+}
+addEventListener('hashchange', route);
+addEventListener('resize', () => redraw());
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => redraw());
+route();
+</script>
+</body>
+</html>
